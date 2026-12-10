@@ -137,6 +137,10 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
+      - name: Install unzip (Interithm: missing on current windows-2022 image)
+        shell: pwsh
+        run: choco install -y unzip --no-progress
+
       - name: Install flutter
         id: flutter
         # arm64 builds with FLUTTER_WINDOWS_ARM_VERSION (>=3.44); x64 stays on FLUTTER_VERSION.

@@ -26,7 +26,7 @@ Every change to an upstream file must be listed here (AGPL §5a: modified files 
 | Date | Files | Change |
 |---|---|---|
 | 2026-12-10 | `INTERITHM.md` (new) | This record. |
-| 2026-12-10 | `.github/workflows/interithm-windows.yml` (new) | Windows x64 build, generated from upstream `flutter-build.yml` (see header of that file). No upstream files changed. |
+| 2026-12-10 | `.github/workflows/interithm-windows.yml` (new) | Windows x64 build, generated from upstream `flutter-build.yml` (see header of that file). No upstream files changed. Adds an `unzip` install step (missing on the windows-2022 runner image). |
 
 ## Merging an upstream release
 
