@@ -137,7 +137,7 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
-      - name: Install unzip (Interithm: missing on current windows-2022 image)
+      - name: Install unzip (Interithm - missing on current windows-2022 image)
         shell: pwsh
         run: choco install -y unzip --no-progress
 
