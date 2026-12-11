@@ -231,6 +231,20 @@ List<Widget> _supportChildren(
             style: TextStyle(fontSize: 12.5, color: textColor)),
       ),
 
+    if (status['apiUnreachable'] == true)
+      Container(
+        margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+            color: Colors.orange.withOpacity(0.12),
+            borderRadius: BorderRadius.circular(8)),
+        child: Text(
+            "Can't reach Interithm Support. Please check this computer's "
+            'internet connection. New support sessions cannot start '
+            'until it is back.',
+            style: TextStyle(fontSize: 12.5, color: textColor)),
+      ),
+
     if ((status['sessionTechnician'] ?? '').toString().isNotEmpty)
       _sessionCard(status['sessionTechnician'].toString(),
           status['sessionConnected'] == true, textColor),

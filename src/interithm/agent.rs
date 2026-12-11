@@ -64,6 +64,8 @@ pub struct Status {
     /// Active support session: technician name, and whether connected now.
     pub session_technician: String,
     pub session_connected: bool,
+    /// No answer from the API for OFFLINE_NOTICE (the UI shows a notice).
+    pub api_unreachable: bool,
 }
 
 lazy_static::lazy_static! {
@@ -71,6 +73,21 @@ lazy_static::lazy_static! {
     static ref PENDING_CODE: Mutex<Option<String>> = Mutex::new(None);
     static ref DEVICE_ID: Mutex<Option<String>> = Mutex::new(None);
     static ref EVENTS: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
+    static ref LAST_API_OK: Mutex<Instant> = Mutex::new(Instant::now());
+    /// Last time the customer app (main window or tray badge) asked for the status.
+    static ref LAST_APP_POLL: Mutex<Option<Instant>> = Mutex::new(None);
+}
+
+const OFFLINE_NOTICE: Duration = Duration::from_secs(180);
+/// The app polls every 2 s; this long without a poll means it was closed or killed.
+const APP_GONE: Duration = Duration::from_secs(20);
+/// Heartbeat interval while a support session is open, so an End from the
+/// portal reaches the computer within seconds (API limit: 10 a minute).
+const SESSION_HEARTBEAT_SEC: u64 = 10;
+
+/// The customer app has polled before and stopped polling.
+fn app_gone() -> bool {
+    LAST_APP_POLL.lock().unwrap().map_or(false, |t| t.elapsed() > APP_GONE)
 }
 
 const MAX_QUEUED_EVENTS: usize = 200;
@@ -133,13 +150,17 @@ pub fn connection_refusal() -> Option<&'static str> {
         Some("This computer is not registered with Interithm Support yet.")
     } else if !s.active {
         Some("Remote support is turned off for this computer. Please contact Interithm Support.")
+    } else if app_gone() {
+        Some("Interithm Remote Support is not open on this computer. Please ask the customer to open it.")
     } else {
         None
     }
 }
 
 pub fn status_json() -> String {
+    *LAST_APP_POLL.lock().unwrap() = Some(Instant::now());
     let mut s = STATUS.lock().unwrap().clone();
+    s.api_unreachable = s.enrolled && !s.connected && LAST_API_OK.lock().unwrap().elapsed() > OFFLINE_NOTICE;
     if let Some((name, live)) = super::grants::current() {
         s.session_technician = name;
         s.session_connected = live;
@@ -232,6 +253,7 @@ fn apply_answer(stored: &mut Stored, a: &Answer) {
     s.business_name = a.business_name.clone();
     s.product = a.product.clone();
     s.connected = true;
+    *LAST_API_OK.lock().unwrap() = Instant::now();
 }
 
 /// Start once, in the service process. Loads saved state synchronously so the
@@ -278,6 +300,12 @@ fn run(mut saved: Option<(Stored, DeviceKey)>) {
             continue;
         }
         super::grants::tick();
+        if app_gone() {
+            super::grants::end_on_app_exit();
+        }
+        if super::grants::current().is_some() && STATUS.lock().unwrap().connected {
+            next_heartbeat = next_heartbeat.min(Instant::now() + Duration::from_secs(SESSION_HEARTBEAT_SEC));
+        }
         if let Some((stored, key)) = saved.as_ref() {
             if STATUS.lock().unwrap().connected {
                 flush_events(&api, &stored.device_id, key);
@@ -297,7 +325,11 @@ fn run(mut saved: Option<(Stored, DeviceKey)>) {
                         }
                         interval = a.heartbeat_interval_sec;
                         backoff = 0;
-                        jitter(interval)
+                        if super::grants::current().is_some() {
+                            SESSION_HEARTBEAT_SEC
+                        } else {
+                            jitter(interval)
+                        }
                     }
                     Err(CallError::Api(401, code)) if code == "unknown_device" => {
                         log::warn!("interithm: device was removed; returning to setup");
