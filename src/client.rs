@@ -3873,6 +3873,7 @@ impl LoginConfigHandler {
             avatar,
             ..Default::default()
         };
+        crate::interithm::tech::attach(&mut lr, &self.id, &self.hash.challenge);
         if self.skips_saved_password() {
             lr.password.clear();
         }

@@ -231,6 +231,10 @@ List<Widget> _supportChildren(
             style: TextStyle(fontSize: 12.5, color: textColor)),
       ),
 
+    if ((status['sessionTechnician'] ?? '').toString().isNotEmpty)
+      _sessionCard(status['sessionTechnician'].toString(),
+          status['sessionConnected'] == true, textColor),
+
     // Support ID card
     Container(
       margin: const EdgeInsets.fromLTRB(16, 16, 16, 8),
@@ -346,3 +350,53 @@ Widget _contact(IconData icon, String text, Color? color) => Padding(
                 style: TextStyle(fontSize: 12.5, color: color))),
       ]),
     );
+
+/// Persistent support-session indicator with End Support (docs §7.6).
+Widget _sessionCard(String technician, bool connected, Color? textColor) {
+  final color = connected ? Colors.green : Colors.orange;
+  return Container(
+    margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+    padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+    decoration: BoxDecoration(
+      color: color.withOpacity(0.10),
+      border: Border.all(color: color.withOpacity(0.5)),
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(children: [
+          Icon(Icons.circle, size: 10, color: color),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+                connected
+                    ? 'Technician connected — $technician'
+                    : 'Support session active — waiting for reconnection',
+                style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: textColor)),
+          ),
+        ]),
+        if (!connected)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, left: 18),
+            child: Text(
+                '$technician can reconnect without asking again until you end support.',
+                style: TextStyle(fontSize: 11.5, color: textColor)),
+          ),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          height: 32,
+          child: OutlinedButton(
+            style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
+            onPressed: () => bind.mainInterithmEndSession(),
+            child: const Text('End Support'),
+          ),
+        ),
+      ],
+    ),
+  );
+}

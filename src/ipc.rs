@@ -1043,6 +1043,9 @@ async fn handle(data: Data, stream: &mut Connection) {
                 if name == "interithm-enroll" {
                     crate::interithm::agent::request_enroll(&value);
                     updated = false;
+                } else if name == "interithm-end" {
+                    crate::interithm::grants::end_by_customer();
+                    updated = false;
                 } else if name == "id" {
                     // An empty id would wipe the local id and unconfirm the key (cf. #15626).
                     if value.is_empty() {

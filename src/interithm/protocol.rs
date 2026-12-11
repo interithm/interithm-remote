@@ -149,6 +149,13 @@ impl Api {
     }
 }
 
+impl Api {
+    /// Sends queued session events; `events` is a JSON array.
+    pub fn session_events(&self, device_id: &str, key: &DeviceKey, events: Value) -> Result<(), CallError> {
+        self.call("/v1/device/session-events", Some(device_id), key, &json!({ "events": events })).map(|_| ())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Answer {
     /// Set on enrolment only.
@@ -157,6 +164,8 @@ pub struct Answer {
     pub business_name: String,
     pub product: String,
     pub heartbeat_interval_sec: u64,
+    /// Heartbeat only: sessions the API still considers open.
+    pub open_sessions: Option<Vec<String>>,
 }
 
 impl Answer {
@@ -176,6 +185,9 @@ impl Answer {
                 .and_then(Value::as_u64)
                 .unwrap_or(60)
                 .clamp(15, 3600),
+            open_sessions: v.get("openSessions").and_then(Value::as_array).map(|a| {
+                a.iter().filter_map(Value::as_str).map(str::to_owned).collect()
+            }),
         })
     }
 }

@@ -15,7 +15,10 @@
 use hbb_common::config;
 
 pub mod agent;
+pub mod grants;
 pub mod protocol;
+pub mod tech;
+pub mod ticket;
 mod secret_store;
 
 /// Internal name: executable (`InterithmRemote.exe`), Windows service,

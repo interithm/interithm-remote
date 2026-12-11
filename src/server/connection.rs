@@ -817,6 +817,11 @@ impl Connection<'_> {
                             if !conn.send_logon_response_and_keep_alive().await {
                                 break;
                             }
+                            if conn.authorized {
+                                if let Some(grant) = crate::interithm::grants::on_authorized(conn.inner.id()) {
+                                    conn.send(grant).await;
+                                }
+                            }
                             if conn.port_forward_socket.is_some() {
                                 break;
                             }
@@ -1251,6 +1256,11 @@ impl Connection<'_> {
                     }
                 }
                 _ = second_timer.tick() => {
+                    if crate::interithm::grants::should_close(conn.inner.id()) {
+                        conn.send_close_reason_no_retry("Support session ended").await;
+                        conn.on_close("Support session ended", true).await;
+                        break;
+                    }
                     #[cfg(windows)]
                     conn.portable_check();
                     #[cfg(windows)]
@@ -3050,10 +3060,13 @@ impl Connection<'_> {
         }
         // After handling CloseReason messages, proceed to process other message types
         if let Some(message::Union::LoginRequest(lr)) = msg.union {
-            if let Some(reason) = crate::interithm::agent::connection_refusal() {
-                self.send_login_error_before_close(reason).await;
-                return false;
-            }
+            let lr = match crate::interithm::grants::on_login(self.inner.id(), lr, &self.hash.challenge) {
+                Ok(lr) => lr,
+                Err(reason) => {
+                    self.send_login_error_before_close(reason).await;
+                    return false;
+                }
+            };
             if !self.check_login_scope(&lr).await {
                 return false;
             }
@@ -3189,7 +3202,15 @@ impl Connection<'_> {
                 crate::get_builtin_option(keys::OPTION_ALLOW_LOGON_SCREEN_PASSWORD) == "Y"
                     && is_logon();
 
-            if (password::approve_mode() == ApproveMode::Click && !allow_logon_screen_password)
+            if crate::interithm::grants::is_silent_reconnect(self.inner.id()) {
+                if !self.send_logon_response_and_keep_alive().await {
+                    return false;
+                }
+                if self.authorized {
+                    crate::interithm::grants::on_authorized(self.inner.id());
+                }
+                self.try_start_cm(lr.my_id.clone(), lr.my_name.clone(), self.authorized);
+            } else if (password::approve_mode() == ApproveMode::Click && !allow_logon_screen_password)
                 || password::approve_mode() == ApproveMode::Both && !password::has_valid_password()
             {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -5550,6 +5571,7 @@ impl Connection<'_> {
             return;
         }
         self.closed = true;
+        crate::interithm::grants::on_close(self.inner.id());
         #[cfg(windows)]
         self.privacy_preparation.take();
         // If voice A,B -> C, and A,B has voice call

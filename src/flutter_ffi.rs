@@ -2679,6 +2679,12 @@ pub fn main_interithm_status() -> String {
     String::new()
 }
 
+/// End Support: drops the session grant and disconnects the technician.
+pub fn main_interithm_end_session() {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    hbb_common::allow_err!(crate::ipc::set_config("interithm-end", "Y".to_owned()));
+}
+
 /// Hands a setup code to the service's device agent.
 pub fn main_interithm_enroll(code: String) {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

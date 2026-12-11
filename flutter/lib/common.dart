@@ -2534,6 +2534,12 @@ List<String>? urlLinkToCmdArgs(Uri uri) {
     args.add(command);
     args.add(id);
     var param = queryParameters;
+    // Interithm: connection ticket from the support portal (single use).
+    final interithmTicket = param["t"];
+    if (interithmTicket != null && interithmTicket.isNotEmpty) {
+      bind.mainSetLocalOption(
+          key: 'interithm-ticket', value: '${id.split('?').first}|$interithmTicket');
+    }
     String? password = param["password"];
     if (password != null) args.addAll(['--password', password]);
     if (requestApproval) args.add('--request-approval');

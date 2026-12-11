@@ -86,6 +86,10 @@ message LoginRequest {
   string avatar = 17;
   bytes trusted_device_v2_token = 18;
   bool trusted_device_v2_supported = 19;
+  // Interithm: signed connection ticket, reconnect proof HMAC(secret, Hash.challenge), session id.
+  string interithm_ticket = 100;
+  bytes interithm_proof = 101;
+  string interithm_sid = 102;
 }
 
 message Terminal {
@@ -328,6 +332,12 @@ message CursorData {
 message CursorPosition {
   sint32 x = 1;
   sint32 y = 2;
+}
+
+// Interithm: sent to the technician once the customer accepts.
+message InterithmGrant {
+  string sid = 1;
+  bytes secret = 2;
 }
 
 message Hash {
@@ -872,6 +882,8 @@ message Misc {
     // is rebuilt, and held again, the next time it is shown, before any connection names it
     // by id again, so the shape just selected is always there to give.
     uint64 request_cursor_data = 39;
+    // Interithm: reconnect secret for the approved support session.
+    InterithmGrant interithm_grant = 100;
   }
 }
 

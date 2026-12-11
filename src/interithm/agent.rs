@@ -61,11 +61,65 @@ pub struct Status {
     pub error: String,
     /// The API answered the last heartbeat.
     pub connected: bool,
+    /// Active support session: technician name, and whether connected now.
+    pub session_technician: String,
+    pub session_connected: bool,
 }
 
 lazy_static::lazy_static! {
     static ref STATUS: Mutex<Status> = Mutex::new(Status::default());
     static ref PENDING_CODE: Mutex<Option<String>> = Mutex::new(None);
+    static ref DEVICE_ID: Mutex<Option<String>> = Mutex::new(None);
+    static ref EVENTS: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
+}
+
+const MAX_QUEUED_EVENTS: usize = 200;
+
+pub fn device_id() -> Option<String> {
+    DEVICE_ID.lock().unwrap().clone()
+}
+
+/// The API answered recently (used for the offline reconnect rule).
+pub fn api_reachable() -> bool {
+    STATUS.lock().unwrap().connected
+}
+
+/// Session events are queued with their own time and sent when the API is reachable.
+pub fn queue_event(session_id: &str, kind: &str, detail: Option<&str>) {
+    let mut e = serde_json::json!({
+        "sessionId": session_id,
+        "type": kind,
+        "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    });
+    if let Some(d) = detail {
+        e["detail"] = d.into();
+    }
+    let mut q = EVENTS.lock().unwrap();
+    if q.len() >= MAX_QUEUED_EVENTS {
+        q.remove(0);
+    }
+    q.push(e);
+}
+
+fn flush_events(api: &Api, device_id: &str, key: &DeviceKey) {
+    let batch: Vec<_> = {
+        let q = EVENTS.lock().unwrap();
+        q.iter().take(50).cloned().collect()
+    };
+    if batch.is_empty() {
+        return;
+    }
+    let n = batch.len();
+    match api.session_events(device_id, key, serde_json::Value::Array(batch)) {
+        // Sent, or refused for good (4xx): either way do not resend.
+        Ok(()) | Err(CallError::Api(400..=499, _)) => {
+            EVENTS.lock().unwrap().drain(..n);
+        }
+        Err(e) => {
+            log::debug!("interithm: events not sent yet: {e}");
+            STATUS.lock().unwrap().connected = false;
+        }
+    }
 }
 
 /// Called by the connection layer before a login is processed.
@@ -85,7 +139,12 @@ pub fn connection_refusal() -> Option<&'static str> {
 }
 
 pub fn status_json() -> String {
-    serde_json::to_string(&*STATUS.lock().unwrap()).unwrap_or_default()
+    let mut s = STATUS.lock().unwrap().clone();
+    if let Some((name, live)) = super::grants::current() {
+        s.session_technician = name;
+        s.session_connected = live;
+    }
+    serde_json::to_string(&s).unwrap_or_default()
 }
 
 pub fn request_enroll(code: &str) {
@@ -133,6 +192,7 @@ fn save(stored: &Stored) -> ResultType<()> {
 
 fn forget() {
     std::fs::remove_file(store_path()).ok();
+    *DEVICE_ID.lock().unwrap() = None;
     let mut s = STATUS.lock().unwrap();
     s.enrolled = false;
     s.active = false;
@@ -187,6 +247,7 @@ pub fn start() {
             let mut s = STATUS.lock().unwrap();
             s.enabled = true;
             if let Some((stored, _)) = &saved {
+                *DEVICE_ID.lock().unwrap() = Some(stored.device_id.clone());
                 s.enrolled = true;
                 // Last known state; refreshed by the first heartbeat.
                 s.active = stored.active;
@@ -216,12 +277,21 @@ fn run(mut saved: Option<(Stored, DeviceKey)>) {
             next_heartbeat = Instant::now() + Duration::from_secs(interval);
             continue;
         }
+        super::grants::tick();
+        if let Some((stored, key)) = saved.as_ref() {
+            if STATUS.lock().unwrap().connected {
+                flush_events(&api, &stored.device_id, key);
+            }
+        }
         if Instant::now() >= next_heartbeat {
             if let Some((stored, key)) = saved.as_mut() {
                 let wait = match api.heartbeat(&stored.device_id, key, &device_info()) {
                     Ok(a) => {
                         let changed = a.active != stored.active || a.business_name != stored.business_name;
                         apply_answer(stored, &a);
+                        if let Some(open) = &a.open_sessions {
+                            super::grants::retain_open(open);
+                        }
                         if changed {
                             hbb_common::allow_err!(save(stored));
                         }
@@ -282,6 +352,7 @@ fn enroll(api: &Api, code: &str) -> Option<(Stored, DeviceKey)> {
                 STATUS.lock().unwrap().error = "storage".into();
                 return None;
             }
+            *DEVICE_ID.lock().unwrap() = Some(stored.device_id.clone());
             log::info!("interithm: registered as device {}", stored.device_id);
             Some((stored, key))
         }
