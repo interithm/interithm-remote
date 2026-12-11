@@ -2516,6 +2516,13 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
 }
 
 pub fn load_custom_client() {
+    // Interithm: branding and server lock are compiled in. RustDesk-signed
+    // custom.txt files are not loaded by this build.
+    crate::interithm::apply();
+}
+
+#[allow(dead_code)]
+fn load_custom_client_upstream() {
     #[cfg(debug_assertions)]
     if let Ok(data) = std::fs::read_to_string("./custom.txt") {
         read_custom_client(data.trim());

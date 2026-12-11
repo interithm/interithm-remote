@@ -28,6 +28,18 @@ Every change to an upstream file must be listed here (AGPL §5a: modified files 
 | 2026-12-10 | `INTERITHM.md` (new) | This record. |
 | 2026-12-10 | `.github/workflows/interithm-windows.yml` (new) | Windows x64 build, generated from upstream `flutter-build.yml` (see header of that file). No upstream files changed. Adds an `unzip` install step (missing on the windows-2022 runner image). |
 
+| 2026-12-11 | `src/interithm.rs` (new), `src/lib.rs` | Branding constants (`InterithmRemote` / "Interithm Remote Support") and server lock from build-time variables `INTERITHM_ID_SERVER`, `INTERITHM_RELAY_SERVER`, `INTERITHM_SERVER_KEY`. |
+| 2026-12-11 | `src/common.rs` | `load_custom_client()` applies Interithm settings instead of loading RustDesk-signed `custom.txt` (upstream body kept as `load_custom_client_upstream`). |
+| 2026-12-11 | `src/platform/windows.rs` | `get_license_from_exe_name()` refuses file-name server settings when the build is locked. |
+| 2026-12-11 | `src/lang.rs` | UI text shows "Interithm Remote Support" instead of "RustDesk". |
+| 2026-12-11 | `src/auth_2fa.rs` | 2FA issuer name. |
+| 2026-12-11 | `Cargo.toml`, `flutter/windows/runner/Runner.rc` | Windows file metadata (product, company, copyright with RustDesk attribution). |
+| 2026-12-11 | `flutter/lib/desktop/widgets/tabbar_widget.dart` | Window title text. |
+| 2026-12-11 | `res/*.png`, `res/*.ico`, `flutter/windows/runner/resources/app_icon.ico`, `flutter/assets/icon.svg` | Interithm crest icons (generated from `Branding/interithm-logo-crest.webp`; replace with a high-resolution source when available). |
+| 2026-12-11 | `.github/workflows/interithm-windows.yml` | Passes the server variables to the build; renames outputs to `InterithmRemoteSetup-<ver>-x64.exe` / `InterithmRemote-<ver>-x64.msi`. |
+
+Internal identifiers (crate names, `librustdesk.dll`, FFI function names) are intentionally unchanged to keep upstream merges simple; they are not user-facing branding.
+
 ## Merging an upstream release
 
 ```bash

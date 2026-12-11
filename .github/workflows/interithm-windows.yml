@@ -66,6 +66,10 @@ env:
   UPLOAD_ARTIFACT: "true"
   PUBLISH_UPDATE_METADATA: "false"
   SIGN_BASE_URL: "${{ secrets.SIGN_BASE_URL }}-2"
+  # Interithm: public server settings, from repository variables (Settings > Secrets and variables > Actions > Variables)
+  INTERITHM_ID_SERVER: "${{ vars.INTERITHM_ID_SERVER }}"
+  INTERITHM_RELAY_SERVER: "${{ vars.INTERITHM_RELAY_SERVER }}"
+  INTERITHM_SERVER_KEY: "${{ vars.INTERITHM_SERVER_KEY }}"
 
 jobs:
   generate-bridge:
@@ -521,6 +525,14 @@ jobs:
           name: windows-flutter-${{ matrix.job.arch }}-msi
           path: ./SignOutput/rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.msi
           if-no-files-found: error
+
+      - name: Rename installers (Interithm)
+        shell: bash
+        run: |
+          cd SignOutput
+          mv rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.exe InterithmRemoteSetup-${{ env.VERSION }}-x64.exe
+          for m in rustdesk-*.msi; do [ -e "$m" ] && mv "$m" "InterithmRemote-${{ env.VERSION }}-x64.msi"; done
+          ls -l
 
       - name: Upload installers
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
