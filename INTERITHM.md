@@ -55,3 +55,6 @@ git checkout interithm/main && git merge --ff-only sync/<new-tag>
 ```
 
 Security releases should be merged within one week of publication.
+| 2026-12-11 | `src/interithm/protocol.rs`, `src/interithm/secret_store.rs`, `src/interithm/agent.rs` (new), `src/interithm.rs` | Device agent for the Interithm Support API (`INTERITHM_API_URL`, HTTPS only; plain HTTP only for 127.0.0.1): Ed25519 device key protected with Windows DPAPI, enrolment with a setup code, signed heartbeats with back-off, returns to setup if the device is removed. Reports only device name, support ID, OS and app version. |
+| 2026-12-11 | `src/server.rs`, `src/server/connection.rs`, `src/ipc.rs`, `src/flutter_ffi.rs`, `flutter/lib/web/bridge.dart`, `Cargo.toml` | One-line hooks: start the agent in the service; refuse every login while the customer edition is not registered or is deactivated; IPC config names `interithm-status` / `interithm-enroll`; FFI `mainInterithmStatus` / `mainInterithmEnroll` (web: no-op); `windows` feature `Win32_Security_Cryptography` for DPAPI. Inactive when `INTERITHM_API_URL` is unset or in the technician edition. |
+| 2026-12-11 | `flutter/lib/desktop/pages/interithm_customer_home.dart` | Setup-code screen shown until the agent reports the computer as registered; business name now comes from the agent; "turned off" notice when deactivated. |

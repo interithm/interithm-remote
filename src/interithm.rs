@@ -14,6 +14,10 @@
 
 use hbb_common::config;
 
+pub mod agent;
+pub mod protocol;
+mod secret_store;
+
 /// Internal name: executable (`InterithmRemote.exe`), Windows service,
 /// install folder, config folder, IPC names.
 pub const APP_NAME: &str = "InterithmRemote";

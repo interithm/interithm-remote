@@ -2670,6 +2670,21 @@ pub fn main_get_buildin_option(key: String) -> SyncReturn<String> {
     SyncReturn(get_builtin_option(&key))
 }
 
+/// Interithm device agent status (JSON), read from the service over IPC.
+pub fn main_interithm_status() -> String {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if let Ok(Some(v)) = crate::ipc::get_config("interithm-status") {
+        return v;
+    }
+    String::new()
+}
+
+/// Hands a setup code to the service's device agent.
+pub fn main_interithm_enroll(code: String) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    hbb_common::allow_err!(crate::ipc::set_config("interithm-enroll", code));
+}
+
 pub fn main_check_hwcodec() {
     check_hwcodec()
 }

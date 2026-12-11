@@ -3050,6 +3050,10 @@ impl Connection<'_> {
         }
         // After handling CloseReason messages, proceed to process other message types
         if let Some(message::Union::LoginRequest(lr)) = msg.union {
+            if let Some(reason) = crate::interithm::agent::connection_refusal() {
+                self.send_login_error_before_close(reason).await;
+                return false;
+            }
             if !self.check_login_scope(&lr).await {
                 return false;
             }

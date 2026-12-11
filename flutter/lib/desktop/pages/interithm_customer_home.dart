@@ -5,6 +5,9 @@
 // = `customer`, set by src/interithm.rs). The remote-desktop engine and the
 // incoming-connection approval window are unchanged.
 
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
@@ -21,24 +24,189 @@ bool get isInterithmCustomer {
 }
 
 /// Widgets for the top of the home page's left pane in the customer edition.
-List<Widget> buildInterithmCustomerChildren(BuildContext context) {
-  final textColor = Theme.of(context).textTheme.titleLarge?.color;
-  final muted = textColor?.withOpacity(0.6);
-  final businessName =
-      bind.mainGetLocalOption(key: 'interithm-business-name').trim();
-  final phone = bind.mainGetBuildinOption(key: 'interithm-support-phone');
-  final email = bind.mainGetBuildinOption(key: 'interithm-support-email');
-  final serverId = gFFI.serverModel.serverId;
+List<Widget> buildInterithmCustomerChildren(BuildContext context) =>
+    [const InterithmCustomerPanel()];
 
-  return [
-    // Logo
-    Padding(
+/// Shows the setup-code screen until the service's device agent reports the
+/// computer as registered, then the support screen.
+class InterithmCustomerPanel extends StatefulWidget {
+  const InterithmCustomerPanel({super.key});
+
+  @override
+  State<InterithmCustomerPanel> createState() => _InterithmCustomerPanelState();
+}
+
+class _InterithmCustomerPanelState extends State<InterithmCustomerPanel> {
+  Map<String, dynamic> _status = {};
+  Timer? _timer;
+  final _code = TextEditingController();
+  bool _submitted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _poll();
+    _timer = Timer.periodic(const Duration(seconds: 2), (_) => _poll());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _code.dispose();
+    super.dispose();
+  }
+
+  Future<void> _poll() async {
+    final raw = await bind.mainInterithmStatus();
+    Map<String, dynamic> s = {};
+    try {
+      if (raw.isNotEmpty) s = jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _status = s;
+      if (s['busy'] != true) _submitted = false;
+    });
+  }
+
+  bool get _needsSetup =>
+      _status['enabled'] == true && _status['enrolled'] != true;
+
+  Future<void> _submit() async {
+    final code = _code.text.trim();
+    if (code.length < 12) return;
+    setState(() {
+      _submitted = true;
+      _status['error'] = '';
+    });
+    await bind.mainInterithmEnroll(code: code);
+    await _poll();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: _needsSetup
+          ? _setupChildren(context)
+          : _supportChildren(context, _status),
+    );
+  }
+
+  List<Widget> _setupChildren(BuildContext context) {
+    final textColor = Theme.of(context).textTheme.titleLarge?.color;
+    final muted = textColor?.withOpacity(0.6);
+    final busy = _submitted || _status['busy'] == true;
+    final error = _errorText(_status['error']?.toString() ?? '');
+    return [
+      _logo(),
+      Text('Set up remote support',
+          style: TextStyle(
+              fontSize: 15, fontWeight: FontWeight.w600, color: textColor)),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
+        child: Text(
+            'Enter the setup code you received from Interithm. '
+            'You only need to do this once on this computer.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12.5, color: muted)),
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: TextField(
+          controller: _code,
+          enabled: !busy,
+          textAlign: TextAlign.center,
+          textCapitalization: TextCapitalization.characters,
+          maxLength: 14,
+          style: const TextStyle(
+              fontSize: 20, fontWeight: FontWeight.w600, letterSpacing: 2),
+          decoration: const InputDecoration(
+              hintText: 'XXXX-XXXX-XXXX', counterText: ''),
+          onSubmitted: (_) => _submit(),
+        ),
+      ),
+      if (error != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+          child: Text(error,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 12.5, color: Colors.redAccent)),
+        ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+        child: SizedBox(
+          width: double.infinity,
+          height: 38,
+          child: ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: kInterithmBlue),
+            onPressed: busy ? null : _submit,
+            child: Text(busy ? 'Registering…' : 'Register this computer',
+                style: const TextStyle(color: Colors.white)),
+          ),
+        ),
+      ),
+      ..._contacts(muted),
+    ];
+  }
+}
+
+String? _errorText(String code) {
+  switch (code) {
+    case '':
+      return null;
+    case 'invalid_code':
+      return 'That code is not correct. Please check it and try again.';
+    case 'code_not_usable':
+      return 'This code has expired or was already used. '
+          'Please ask Interithm Support for a new code.';
+    case 'rate_limited':
+      return 'Too many attempts. Please wait 15 minutes and try again.';
+    case 'network':
+      return "Can't reach Interithm Support right now. "
+          'Please check the internet connection and try again.';
+    default:
+      return 'Something went wrong. Please call Interithm Support.';
+  }
+}
+
+Widget _logo() => Padding(
       padding: const EdgeInsets.fromLTRB(24, 20, 24, 4),
       child: Image.asset('assets/interithm_wordmark.png',
           height: 34,
           fit: BoxFit.contain,
           errorBuilder: (_, __, ___) => loadIcon(40)),
+    );
+
+List<Widget> _contacts(Color? muted) {
+  final phone = bind.mainGetBuildinOption(key: 'interithm-support-phone');
+  final email = bind.mainGetBuildinOption(key: 'interithm-support-email');
+  if (phone.isEmpty && email.isEmpty) return [];
+  return [
+    Padding(
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (phone.isNotEmpty) _contact(Icons.phone_outlined, phone, muted),
+          if (email.isNotEmpty) _contact(Icons.mail_outline, email, muted),
+        ],
+      ),
     ),
+  ];
+}
+
+List<Widget> _supportChildren(
+    BuildContext context, Map<String, dynamic> status) {
+  final textColor = Theme.of(context).textTheme.titleLarge?.color;
+  final muted = textColor?.withOpacity(0.6);
+  final businessName = (status['businessName'] ?? '').toString().trim();
+  final turnedOff = status['enrolled'] == true && status['active'] != true;
+  final phone = bind.mainGetBuildinOption(key: 'interithm-support-phone');
+  final email = bind.mainGetBuildinOption(key: 'interithm-support-email');
+  final serverId = gFFI.serverModel.serverId;
+
+  return [
+    _logo(),
     Text('Remote Support',
         style: TextStyle(
             fontSize: 15, fontWeight: FontWeight.w600, color: muted)),
@@ -48,6 +216,19 @@ List<Widget> buildInterithmCustomerChildren(BuildContext context) {
         child: Text(businessName,
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 13, color: textColor)),
+      ),
+
+    if (turnedOff)
+      Container(
+        margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+            color: Colors.orange.withOpacity(0.12),
+            borderRadius: BorderRadius.circular(8)),
+        child: Text(
+            'Remote support is turned off for this computer. '
+            'Please contact Interithm Support.',
+            style: TextStyle(fontSize: 12.5, color: textColor)),
       ),
 
     // Support ID card

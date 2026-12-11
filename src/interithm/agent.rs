@@ -1,0 +1,298 @@
+//! Interithm device agent. Runs in the service ("--server") process of the
+//! customer edition: registers the computer with a setup code, keeps the
+//! key DPAPI-protected, sends heartbeats, and tells the connection layer
+//! whether incoming connections are allowed. Interithm addition (AGPL-3.0).
+//!
+//! The UI talks to it over the existing IPC config channel:
+//!   get "interithm-status"  -> JSON Status
+//!   set "interithm-enroll"  <- setup code
+
+use super::{
+    protocol::{Answer, Api, CallError, DeviceInfo, DeviceKey},
+    secret_store,
+};
+use serde_derive::{Deserialize, Serialize};
+use hbb_common::{
+    base64::{engine::general_purpose::STANDARD as B64, Engine as _},
+    config::Config,
+    log,
+
+    serde_json, ResultType,
+};
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+const API_URL: Option<&str> = option_env!("INTERITHM_API_URL");
+const STORE_FILE: &str = "InterithmDevice.json";
+const MAX_BACKOFF_SEC: u64 = 300;
+
+pub fn api_url() -> Option<&'static str> {
+    API_URL.map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// The agent runs, and the gate applies, only in customer builds that know the API.
+pub fn is_enabled() -> bool {
+    api_url().is_some() && super::is_customer_edition()
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct Stored {
+    device_id: String,
+    /// base64 of the DPAPI-protected Ed25519 secret key.
+    key: String,
+    business_name: String,
+    product: String,
+    active: bool,
+}
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub enabled: bool,
+    pub enrolled: bool,
+    pub active: bool,
+    pub business_name: String,
+    pub product: String,
+    /// An enrolment is being processed.
+    pub busy: bool,
+    /// Last enrolment error code for the UI: invalid_code, code_not_usable, network, ...
+    pub error: String,
+    /// The API answered the last heartbeat.
+    pub connected: bool,
+}
+
+lazy_static::lazy_static! {
+    static ref STATUS: Mutex<Status> = Mutex::new(Status::default());
+    static ref PENDING_CODE: Mutex<Option<String>> = Mutex::new(None);
+}
+
+/// Called by the connection layer before a login is processed.
+/// Returns the reason to refuse, or None to continue.
+pub fn connection_refusal() -> Option<&'static str> {
+    if !is_enabled() {
+        return None;
+    }
+    let s = STATUS.lock().unwrap();
+    if !s.enrolled {
+        Some("This computer is not registered with Interithm Support yet.")
+    } else if !s.active {
+        Some("Remote support is turned off for this computer. Please contact Interithm Support.")
+    } else {
+        None
+    }
+}
+
+pub fn status_json() -> String {
+    serde_json::to_string(&*STATUS.lock().unwrap()).unwrap_or_default()
+}
+
+pub fn request_enroll(code: &str) {
+    if !is_enabled() {
+        return;
+    }
+    let code: String = code.trim().to_uppercase().chars().filter(|c| !c.is_whitespace()).take(32).collect();
+    {
+        let mut s = STATUS.lock().unwrap();
+        if s.enrolled || s.busy {
+            return;
+        }
+        s.busy = true;
+        s.error.clear();
+    }
+    *PENDING_CODE.lock().unwrap() = Some(code);
+}
+
+fn store_path() -> std::path::PathBuf {
+    Config::path(STORE_FILE)
+}
+
+fn load() -> Option<(Stored, DeviceKey)> {
+    let text = std::fs::read_to_string(store_path()).ok()?;
+    let stored: Stored = serde_json::from_str(&text).ok()?;
+    let protected = B64.decode(&stored.key).ok()?;
+    let secret = match secret_store::unprotect(&protected) {
+        Ok(s) => s,
+        Err(e) => {
+            log::error!("interithm: cannot unprotect device key: {e}");
+            return None;
+        }
+    };
+    let key = DeviceKey::from_secret_bytes(&secret)?;
+    Some((stored, key))
+}
+
+fn save(stored: &Stored) -> ResultType<()> {
+    let path = store_path();
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(stored)?)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+fn forget() {
+    std::fs::remove_file(store_path()).ok();
+    let mut s = STATUS.lock().unwrap();
+    s.enrolled = false;
+    s.active = false;
+    s.business_name.clear();
+    s.product.clear();
+}
+
+fn device_info() -> DeviceInfo {
+    use hbb_common::sysinfo::System;
+    DeviceInfo {
+        device_name: crate::common::hostname(),
+        rustdesk_id: Config::get_id(),
+        os: System::long_os_version().unwrap_or_else(|| std::env::consts::OS.to_owned()),
+        app_version: crate::VERSION.to_owned(),
+    }
+}
+
+fn http_client(url: &str) -> ResultType<reqwest::blocking::Client> {
+    if url.starts_with("https://") {
+        return crate::hbbs_http::create_http_client_with_url_strict(url);
+    }
+    // Plain HTTP only for a local test API.
+    let host = url::Url::parse(url)?.host_str().unwrap_or_default().to_owned();
+    if host == "127.0.0.1" || host == "localhost" {
+        return Ok(reqwest::blocking::Client::builder().build()?);
+    }
+    hbb_common::bail!("Interithm API must use HTTPS: {url}")
+}
+
+fn apply_answer(stored: &mut Stored, a: &Answer) {
+    stored.active = a.active;
+    stored.business_name = a.business_name.clone();
+    stored.product = a.product.clone();
+    let mut s = STATUS.lock().unwrap();
+    s.enrolled = true;
+    s.active = a.active;
+    s.business_name = a.business_name.clone();
+    s.product = a.product.clone();
+    s.connected = true;
+}
+
+/// Start once, in the service process. Loads saved state synchronously so the
+/// connection gate is correct before the first connection arrives.
+pub fn start() {
+    if !is_enabled() {
+        return;
+    }
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let saved = load();
+        {
+            let mut s = STATUS.lock().unwrap();
+            s.enabled = true;
+            if let Some((stored, _)) = &saved {
+                s.enrolled = true;
+                // Last known state; refreshed by the first heartbeat.
+                s.active = stored.active;
+                s.business_name = stored.business_name.clone();
+                s.product = stored.product.clone();
+            }
+        }
+        std::thread::spawn(move || run(saved));
+    });
+}
+
+fn run(mut saved: Option<(Stored, DeviceKey)>) {
+    let url = api_url().unwrap_or_default();
+    let api = match http_client(url) {
+        Ok(c) => Api::new(url, c),
+        Err(e) => {
+            log::error!("interithm: {e}");
+            return;
+        }
+    };
+    let mut next_heartbeat = Instant::now();
+    let mut interval = 60u64;
+    let mut backoff = 0u64;
+    loop {
+        if let Some(code) = PENDING_CODE.lock().unwrap().take() {
+            saved = enroll(&api, &code).or(saved);
+            next_heartbeat = Instant::now() + Duration::from_secs(interval);
+            continue;
+        }
+        if Instant::now() >= next_heartbeat {
+            if let Some((stored, key)) = saved.as_mut() {
+                let wait = match api.heartbeat(&stored.device_id, key, &device_info()) {
+                    Ok(a) => {
+                        let changed = a.active != stored.active || a.business_name != stored.business_name;
+                        apply_answer(stored, &a);
+                        if changed {
+                            hbb_common::allow_err!(save(stored));
+                        }
+                        interval = a.heartbeat_interval_sec;
+                        backoff = 0;
+                        jitter(interval)
+                    }
+                    Err(CallError::Api(401, code)) if code == "unknown_device" => {
+                        log::warn!("interithm: device was removed; returning to setup");
+                        forget();
+                        saved = None;
+                        continue;
+                    }
+                    Err(e) => {
+                        log::warn!("interithm: heartbeat failed: {e}");
+                        STATUS.lock().unwrap().connected = false;
+                        backoff = (backoff.max(interval / 2) * 2).min(MAX_BACKOFF_SEC);
+                        backoff
+                    }
+                };
+                next_heartbeat = Instant::now() + Duration::from_secs(wait);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+fn jitter(interval: u64) -> u64 {
+    let r = hbb_common::rand::random::<u64>() % 21;
+    (interval + r).saturating_sub(10).max(5)
+}
+
+fn enroll(api: &Api, code: &str) -> Option<(Stored, DeviceKey)> {
+    let key = DeviceKey::generate();
+    let result = api.enroll(&key, code, &device_info());
+    let mut s = STATUS.lock().unwrap();
+    s.busy = false;
+    match result {
+        Ok(a) => {
+            drop(s);
+            let protected = match secret_store::protect(key.secret_bytes()) {
+                Ok(p) => p,
+                Err(e) => {
+                    log::error!("interithm: cannot protect key: {e}");
+                    STATUS.lock().unwrap().error = "storage".into();
+                    return None;
+                }
+            };
+            let mut stored = Stored {
+                device_id: a.device_id.clone().unwrap_or_default(),
+                key: B64.encode(protected),
+                ..Default::default()
+            };
+            apply_answer(&mut stored, &a);
+            if let Err(e) = save(&stored) {
+                log::error!("interithm: cannot save device: {e}");
+                forget();
+                STATUS.lock().unwrap().error = "storage".into();
+                return None;
+            }
+            log::info!("interithm: registered as device {}", stored.device_id);
+            Some((stored, key))
+        }
+        Err(CallError::Api(_, code)) => {
+            s.error = code;
+            None
+        }
+        Err(CallError::Network(e)) => {
+            log::warn!("interithm: enrolment failed: {e}");
+            s.error = "network".into();
+            None
+        }
+    }
+}

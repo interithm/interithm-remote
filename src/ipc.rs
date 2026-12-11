@@ -1031,6 +1031,8 @@ async fn handle(data: Data, stream: &mut Connection) {
                     value = crate::audio_service::get_voice_call_input_device();
                 } else if name == "unlock-pin" {
                     value = Some(Config::get_unlock_pin());
+                } else if name == "interithm-status" {
+                    value = Some(crate::interithm::agent::status_json());
                 } else {
                     value = None;
                 }
@@ -1038,7 +1040,10 @@ async fn handle(data: Data, stream: &mut Connection) {
             }
             Some(value) => {
                 let mut updated = true;
-                if name == "id" {
+                if name == "interithm-enroll" {
+                    crate::interithm::agent::request_enroll(&value);
+                    updated = false;
+                } else if name == "id" {
                     // An empty id would wipe the local id and unconfirm the key (cf. #15626).
                     if value.is_empty() {
                         log::warn!("Ignoring empty id write over IPC");

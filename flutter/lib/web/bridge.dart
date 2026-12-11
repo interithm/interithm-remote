@@ -1857,6 +1857,15 @@ class RustdeskImpl {
     return mainGetLocalOption(key: key, hint: hint);
   }
 
+  // Interithm device agent: native only.
+  Future<String> mainInterithmStatus({dynamic hint}) {
+    return Future.value('');
+  }
+
+  Future<void> mainInterithmEnroll({required String code, dynamic hint}) {
+    return Future.value();
+  }
+
   String installInstallOptions({dynamic hint}) {
     throw UnimplementedError("installInstallOptions");
   }
