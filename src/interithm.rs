@@ -33,9 +33,88 @@ pub fn is_server_locked() -> bool {
     non_empty(ID_SERVER).is_some() && non_empty(SERVER_KEY).is_some()
 }
 
+const EDITION: Option<&str> = option_env!("INTERITHM_EDITION");
+const SUPPORT_PHONE: Option<&str> = option_env!("INTERITHM_SUPPORT_PHONE");
+const SUPPORT_EMAIL: Option<&str> = option_env!("INTERITHM_SUPPORT_EMAIL");
+
+/// Build-time option read by the Flutter UI via `mainGetBuildinOption`.
+pub const OPTION_EDITION: &str = "interithm-edition";
+
+/// `INTERITHM_EDITION=technician` builds the full technician app.
+/// Anything else (including unset) builds the locked-down customer app.
+pub fn is_customer_edition() -> bool {
+    non_empty(EDITION) != Some("technician")
+}
+
+/// Customer edition: incoming-only, simplified UI, no settings, click-to-approve only.
+/// All of these use RustDesk's own built-in/hard/override option mechanism.
+fn apply_customer_edition() {
+    {
+        let mut b = config::BUILTIN_SETTINGS.write().unwrap();
+        for (k, v) in [
+            (OPTION_EDITION, "customer"),
+            ("hide-general-settings", "Y"),
+            ("hide-security-settings", "Y"),
+            ("hide-network-settings", "Y"),
+            ("hide-server-settings", "Y"),
+            ("hide-proxy-settings", "Y"),
+            ("hide-remote-printer-settings", "Y"),
+            ("hide-websocket-settings", "Y"),
+            ("hide-stop-service", "Y"),
+            ("hide-powered-by-me", "Y"),
+            ("remove-preset-password-warning", "Y"),
+            ("disable-change-permanent-password", "Y"),
+            ("disable-change-id", "Y"),
+            ("allow-deep-link-password", "N"),
+            ("allow-deep-link-server-settings", "N"),
+            ("allow-logon-screen-password", "N"),
+        ] {
+            b.insert(k.to_owned(), v.to_owned());
+        }
+        if let Some(p) = non_empty(SUPPORT_PHONE) {
+            b.insert("interithm-support-phone".to_owned(), p.to_owned());
+        }
+        if let Some(e) = non_empty(SUPPORT_EMAIL) {
+            b.insert("interithm-support-email".to_owned(), e.to_owned());
+        }
+    }
+    {
+        let mut h = config::HARD_SETTINGS.write().unwrap();
+        for (k, v) in [
+            ("conn-type", "incoming"), // no outgoing connections from customer PCs
+            ("disable-settings", "Y"),
+            ("disable-ab", "Y"),
+            ("disable-account", "Y"),
+        ] {
+            h.insert(k.to_owned(), v.to_owned());
+        }
+    }
+    {
+        let mut o = config::OVERWRITE_SETTINGS.write().unwrap();
+        for (k, v) in [
+            // Every incoming session must be accepted by a click on the customer PC.
+            // No permanent or temporary password can open a session.
+            ("approve-mode", "click"),
+            ("verification-method", "use-temporary-password"),
+            ("enable-lan-discovery", "N"),
+            ("direct-server", "N"),
+        ] {
+            o.insert(k.to_owned(), v.to_owned());
+        }
+    }
+}
+
 /// Apply branding and server lock. Safe to call more than once.
 pub fn apply() {
     *config::APP_NAME.write().unwrap() = APP_NAME.to_owned();
+    if is_customer_edition() {
+        apply_customer_edition();
+    } else {
+        config::BUILTIN_SETTINGS
+            .write()
+            .unwrap()
+            .insert(OPTION_EDITION.to_owned(), "technician".to_owned());
+    }
     if let (Some(id), Some(key)) = (non_empty(ID_SERVER), non_empty(SERVER_KEY)) {
         let relay = non_empty(RELAY_SERVER).unwrap_or(id);
         let mut o = config::OVERWRITE_SETTINGS.write().unwrap();
