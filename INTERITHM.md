@@ -39,7 +39,7 @@ Every change to an upstream file must be listed here (AGPL §5a: modified files 
 | 2026-12-11 | `.github/workflows/interithm-windows.yml` | Passes the server variables to the build; renames outputs to `InterithmRemoteSetup-<ver>-x64.exe` / `InterithmRemote-<ver>-x64.msi`. |
 | 2026-12-11 | `src/interithm.rs` | Customer edition (default; `INTERITHM_EDITION=technician` builds the full app): incoming-only, settings/account/address book disabled, click-to-approve only (no password logins), LAN discovery and direct IP access off. Uses RustDesk's built-in/hard/override options only. Support phone/email from `INTERITHM_SUPPORT_PHONE` / `INTERITHM_SUPPORT_EMAIL`. |
 | 2026-12-11 | `flutter/lib/desktop/pages/interithm_customer_home.dart` (new), `flutter/assets/interithm_wordmark.png` (new), `flutter/lib/desktop/pages/desktop_home_page.dart` | Simplified customer home screen: logo, business name, support ID with Copy button, instructions, support contacts. `desktop_home_page.dart` only switches between it and the upstream widgets. |
-| 2026-12-11 | `.github/workflows/interithm-windows.yml` | Passes `INTERITHM_EDITION` (default `customer`) and support contact variables. |
+| 2026-12-11 | `.github/workflows/interithm-windows.yml` | Builds both editions (matrix `edition: [customer, technician]`): `InterithmRemoteSetup-*` and `InterithmRemoteTechSetup-*`, artifacts `interithm-windows-x64-<edition>`. Passes support contact variables. |
 
 Internal identifiers (crate names, `librustdesk.dll`, FFI function names) are intentionally unchanged to keep upstream merges simple; they are not user-facing branding.
 

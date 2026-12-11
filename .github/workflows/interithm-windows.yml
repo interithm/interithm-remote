@@ -70,7 +70,6 @@ env:
   INTERITHM_ID_SERVER: "${{ vars.INTERITHM_ID_SERVER }}"
   INTERITHM_RELAY_SERVER: "${{ vars.INTERITHM_RELAY_SERVER }}"
   INTERITHM_SERVER_KEY: "${{ vars.INTERITHM_SERVER_KEY }}"
-  INTERITHM_EDITION: "${{ vars.INTERITHM_EDITION || 'customer' }}"
   INTERITHM_SUPPORT_PHONE: "${{ vars.INTERITHM_SUPPORT_PHONE }}"
   INTERITHM_SUPPORT_EMAIL: "${{ vars.INTERITHM_SUPPORT_EMAIL }}"
 
@@ -98,12 +97,15 @@ jobs:
       target_version: Windows10
 
   build-for-windows-flutter:
-    name: ${{ matrix.job.target }}
+    name: ${{ matrix.job.target }} (${{ matrix.edition }})
     needs: [build-RustDeskTempTopMostWindow, generate-bridge]
     runs-on: ${{ matrix.job.os }}
+    env:
+      INTERITHM_EDITION: ${{ matrix.edition }}
     strategy:
       fail-fast: false
       matrix:
+        edition: [customer, technician]
         job:
           # - { target: i686-pc-windows-msvc        , os: windows-2022                  }
           # - { target: x86_64-pc-windows-gnu       , os: windows-2022                  }
@@ -370,7 +372,7 @@ jobs:
         if: env.UPLOAD_ARTIFACT == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: rustdesk-unsigned-windows-${{ matrix.job.arch }}
+          name: rustdesk-unsigned-windows-${{ matrix.job.arch }}-${{ matrix.edition }}
           path: rustdesk
 
       - name: Sign rustdesk files
@@ -419,7 +421,7 @@ jobs:
         if: env.UPLOAD_ARTIFACT == 'true' && env.SIGN_BASE_URL != '-2'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: rustdesk-unsigned-packer-template-${{ matrix.job.arch }}
+          name: rustdesk-unsigned-packer-template-${{ matrix.job.arch }}-${{ matrix.edition }}
           path: ./packer-template
           if-no-files-found: error
 
@@ -507,7 +509,7 @@ jobs:
         if: false # Interithm
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: rustdesk-unsigned-msi-template-${{ matrix.job.arch }}
+          name: rustdesk-unsigned-msi-template-${{ matrix.job.arch }}-${{ matrix.edition }}
           path: ./msi-template
 
       - name: Sign rustdesk self-extracted file
@@ -536,14 +538,15 @@ jobs:
         shell: bash
         run: |
           cd SignOutput
-          mv rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.exe InterithmRemoteSetup-${{ env.VERSION }}-x64.exe
-          for m in rustdesk-*.msi; do [ -e "$m" ] && mv "$m" "InterithmRemote-${{ env.VERSION }}-x64.msi"; done
+          if [ "${{ matrix.edition }}" = technician ]; then base=InterithmRemoteTech; else base=InterithmRemote; fi
+          mv rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.exe ${base}Setup-${{ env.VERSION }}-x64.exe
+          for m in rustdesk-*.msi; do [ -e "$m" ] && mv "$m" "${base}-${{ env.VERSION }}-x64.msi"; done
           ls -l
 
       - name: Upload installers
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: interithm-windows-x64
+          name: interithm-windows-x64-${{ matrix.edition }}
           path: |
             ./SignOutput/*.msi
             ./SignOutput/*.exe
