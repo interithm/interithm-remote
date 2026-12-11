@@ -20,6 +20,8 @@ pub fn start_tray() {
     #[cfg(target_os = "linux")]
     crate::server::check_zombie();
 
+    #[cfg(windows)]
+    crate::interithm::badge::start();
     allow_err!(make_tray());
 }
 

@@ -15,6 +15,8 @@
 use hbb_common::config;
 
 pub mod agent;
+#[cfg(windows)]
+pub mod badge;
 pub mod grants;
 pub mod protocol;
 pub mod tech;
