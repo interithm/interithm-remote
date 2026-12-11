@@ -263,6 +263,7 @@ LegalCopyright = "Copyright © 2026 Interithm. Based on RustDesk, Copyright © P
 ProductName = "Interithm Remote Support"
 FileDescription = "Interithm Remote Support"
 OriginalFilename = "InterithmRemote.exe"
+CompanyName = "Interithm"
 
 [target.'cfg(target_os="windows")'.build-dependencies]
 winres = "0.1"
