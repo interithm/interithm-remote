@@ -145,7 +145,7 @@ fn device_info() -> DeviceInfo {
     DeviceInfo {
         device_name: crate::common::hostname(),
         rustdesk_id: Config::get_id(),
-        os: System::long_os_version().unwrap_or_else(|| std::env::consts::OS.to_owned()),
+        os: System::new().long_os_version().unwrap_or_else(|| std::env::consts::OS.to_owned()),
         app_version: crate::VERSION.to_owned(),
     }
 }
