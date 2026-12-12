@@ -77,6 +77,7 @@ pub fn on_login(conn_id: i32, mut lr: LoginRequest, challenge: &str) -> Result<L
         return Ok(lr);
     }
     if let Some(reason) = agent::connection_refusal() {
+        log::warn!("interithm: login refused: {reason}");
         return Err(reason);
     }
     let mut st = STATE.lock().unwrap();
@@ -123,7 +124,10 @@ pub fn on_login(conn_id: i32, mut lr: LoginRequest, challenge: &str) -> Result<L
                 Pending { sid: g.sid.clone(), tech: g.tech.clone(), tech_name: g.tech_name.clone(), reconnect: true, authorized: false }
             }
             Some(g) if g.sid == lr.interithm_sid => return Err(MSG_ENDED),
-            _ => return Err(MSG_ONLY_INTERITHM),
+            _ => {
+                log::warn!("interithm: login refused: no ticket and no matching grant");
+                return Err(MSG_ONLY_INTERITHM);
+            }
         }
     };
     // The approval window and connection list show the verified name, never the peer's own.

@@ -25,12 +25,15 @@ fn bare(peer_id: &str) -> String {
 pub fn attach(lr: &mut LoginRequest, peer_id: &str, challenge: &str) {
     let peer = bare(peer_id);
     let pending = LocalConfig::get_option(OPTION_PENDING_TICKET);
-    if let Some((id, t)) = pending.split_once('|') {
-        if id == peer {
+    match pending.split_once('|') {
+        Some((id, t)) if id == peer => {
             // Single use: a retry after this must come from the portal again.
             LocalConfig::set_option(OPTION_PENDING_TICKET.to_owned(), String::new());
             lr.interithm_ticket = t.to_owned();
+            log::info!("interithm: portal ticket attached for {peer}");
         }
+        Some((id, _)) => log::warn!("interithm: pending ticket is for {id}, not {peer}"),
+        None => log::warn!("interithm: no portal ticket for {peer}; use Connect in the portal"),
     }
     if let Some((sid, secret)) = load_grant(&peer) {
         lr.interithm_sid = sid;
