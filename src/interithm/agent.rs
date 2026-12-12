@@ -1,11 +1,12 @@
 //! Interithm device agent. Runs in the service ("--server") process of the
-//! customer edition: registers the computer with a setup code, keeps the
-//! key DPAPI-protected, sends heartbeats, and tells the connection layer
-//! whether incoming connections are allowed. Interithm addition (AGPL-3.0).
+//! customer edition: on first start registers the computer by itself (a new
+//! key, no business), keeps the key DPAPI-protected, sends heartbeats, and
+//! tells the connection layer whether incoming connections are allowed. The
+//! computer waits unassigned until a technician assigns it to a business in
+//! the portal. Interithm addition (AGPL-3.0).
 //!
 //! The UI talks to it over the existing IPC config channel:
 //!   get "interithm-status"  -> JSON Status
-//!   set "interithm-enroll"  <- setup code
 
 use super::{
     protocol::{Answer, Api, CallError, DeviceInfo, DeviceKey},
@@ -45,19 +46,24 @@ struct Stored {
     business_name: String,
     product: String,
     active: bool,
+    #[serde(default)]
+    assigned: bool,
 }
 
 #[derive(Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub enabled: bool,
+    /// Registered with the API (has a device key).
     pub enrolled: bool,
+    /// A technician assigned this computer to a business.
+    pub assigned: bool,
+    /// The number the customer tells the technician (the RustDesk ID).
+    pub support_id: String,
     pub active: bool,
     pub business_name: String,
     pub product: String,
-    /// An enrolment is being processed.
-    pub busy: bool,
-    /// Last enrolment error code for the UI: invalid_code, code_not_usable, network, ...
+    /// Last registration error code for the UI: network, storage, ...
     pub error: String,
     /// The API answered the last heartbeat.
     pub connected: bool,
@@ -70,7 +76,6 @@ pub struct Status {
 
 lazy_static::lazy_static! {
     static ref STATUS: Mutex<Status> = Mutex::new(Status::default());
-    static ref PENDING_CODE: Mutex<Option<String>> = Mutex::new(None);
     static ref DEVICE_ID: Mutex<Option<String>> = Mutex::new(None);
     static ref EVENTS: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
     static ref LAST_API_OK: Mutex<Instant> = Mutex::new(Instant::now());
@@ -148,6 +153,8 @@ pub fn connection_refusal() -> Option<&'static str> {
     let s = STATUS.lock().unwrap();
     if !s.enrolled {
         Some("This computer is not registered with Interithm Support yet.")
+    } else if !s.assigned {
+        Some("This computer is not assigned to a business yet. Assign it in the Interithm Support portal first.")
     } else if !s.active {
         Some("Remote support is turned off for this computer. Please contact Interithm Support.")
     } else if app_gone() {
@@ -160,28 +167,13 @@ pub fn connection_refusal() -> Option<&'static str> {
 pub fn status_json() -> String {
     *LAST_APP_POLL.lock().unwrap() = Some(Instant::now());
     let mut s = STATUS.lock().unwrap().clone();
-    s.api_unreachable = s.enrolled && !s.connected && LAST_API_OK.lock().unwrap().elapsed() > OFFLINE_NOTICE;
+    s.support_id = Config::get_id();
+    s.api_unreachable = !s.connected && LAST_API_OK.lock().unwrap().elapsed() > OFFLINE_NOTICE;
     if let Some((name, live)) = super::grants::current() {
         s.session_technician = name;
         s.session_connected = live;
     }
     serde_json::to_string(&s).unwrap_or_default()
-}
-
-pub fn request_enroll(code: &str) {
-    if !is_enabled() {
-        return;
-    }
-    let code: String = code.trim().to_uppercase().chars().filter(|c| !c.is_whitespace()).take(32).collect();
-    {
-        let mut s = STATUS.lock().unwrap();
-        if s.enrolled || s.busy {
-            return;
-        }
-        s.busy = true;
-        s.error.clear();
-    }
-    *PENDING_CODE.lock().unwrap() = Some(code);
 }
 
 fn store_path() -> std::path::PathBuf {
@@ -216,6 +208,7 @@ fn forget() {
     *DEVICE_ID.lock().unwrap() = None;
     let mut s = STATUS.lock().unwrap();
     s.enrolled = false;
+    s.assigned = false;
     s.active = false;
     s.business_name.clear();
     s.product.clear();
@@ -245,10 +238,12 @@ fn http_client(url: &str) -> ResultType<reqwest::blocking::Client> {
 
 fn apply_answer(stored: &mut Stored, a: &Answer) {
     stored.active = a.active;
+    stored.assigned = a.assigned;
     stored.business_name = a.business_name.clone();
     stored.product = a.product.clone();
     let mut s = STATUS.lock().unwrap();
     s.enrolled = true;
+    s.assigned = a.assigned;
     s.active = a.active;
     s.business_name = a.business_name.clone();
     s.product = a.product.clone();
@@ -272,6 +267,7 @@ pub fn start() {
                 *DEVICE_ID.lock().unwrap() = Some(stored.device_id.clone());
                 s.enrolled = true;
                 // Last known state; refreshed by the first heartbeat.
+                s.assigned = stored.assigned;
                 s.active = stored.active;
                 s.business_name = stored.business_name.clone();
                 s.product = stored.product.clone();
@@ -294,9 +290,17 @@ fn run(mut saved: Option<(Stored, DeviceKey)>) {
     let mut interval = 60u64;
     let mut backoff = 0u64;
     loop {
-        if let Some(code) = PENDING_CODE.lock().unwrap().take() {
-            saved = enroll(&api, &code).or(saved);
-            next_heartbeat = Instant::now() + Duration::from_secs(interval);
+        if saved.is_none() && Instant::now() >= next_heartbeat {
+            // First start, or the device was removed in the portal: register again.
+            saved = register(&api);
+            let wait = if saved.is_some() {
+                backoff = 0;
+                jitter(interval)
+            } else {
+                backoff = (backoff.max(15) * 2).min(MAX_BACKOFF_SEC);
+                backoff
+            };
+            next_heartbeat = Instant::now() + Duration::from_secs(wait);
             continue;
         }
         super::grants::tick();
@@ -315,7 +319,7 @@ fn run(mut saved: Option<(Stored, DeviceKey)>) {
             if let Some((stored, key)) = saved.as_mut() {
                 let wait = match api.heartbeat(&stored.device_id, key, &device_info()) {
                     Ok(a) => {
-                        let changed = a.active != stored.active || a.business_name != stored.business_name;
+                        let changed = a.active != stored.active || a.assigned != stored.assigned || a.business_name != stored.business_name;
                         apply_answer(stored, &a);
                         if let Some(open) = &a.open_sessions {
                             super::grants::retain_open(open);
@@ -332,9 +336,10 @@ fn run(mut saved: Option<(Stored, DeviceKey)>) {
                         }
                     }
                     Err(CallError::Api(401, code)) if code == "unknown_device" => {
-                        log::warn!("interithm: device was removed; returning to setup");
+                        log::warn!("interithm: device was removed; registering again");
                         forget();
                         saved = None;
+                        next_heartbeat = Instant::now();
                         continue;
                     }
                     Err(e) => {
@@ -356,13 +361,17 @@ fn jitter(interval: u64) -> u64 {
     (interval + r).saturating_sub(10).max(5)
 }
 
-fn enroll(api: &Api, code: &str) -> Option<(Stored, DeviceKey)> {
+fn register(api: &Api) -> Option<(Stored, DeviceKey)> {
+    let info = device_info();
+    if info.rustdesk_id.is_empty() {
+        return None; // No ID yet; try again shortly.
+    }
     let key = DeviceKey::generate();
-    let result = api.enroll(&key, code, &device_info());
+    let result = api.register(&key, &info);
     let mut s = STATUS.lock().unwrap();
-    s.busy = false;
     match result {
         Ok(a) => {
+            s.error.clear();
             drop(s);
             let protected = match secret_store::protect(key.secret_bytes()) {
                 Ok(p) => p,
@@ -388,12 +397,13 @@ fn enroll(api: &Api, code: &str) -> Option<(Stored, DeviceKey)> {
             log::info!("interithm: registered as device {}", stored.device_id);
             Some((stored, key))
         }
-        Err(CallError::Api(_, code)) => {
+        Err(CallError::Api(status, code)) => {
+            log::warn!("interithm: registration refused: {status} {code}");
             s.error = code;
             None
         }
         Err(CallError::Network(e)) => {
-            log::warn!("interithm: enrolment failed: {e}");
+            log::warn!("interithm: registration failed: {e}");
             s.error = "network".into();
             None
         }

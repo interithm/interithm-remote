@@ -121,13 +121,13 @@ impl Api {
         }
     }
 
-    pub fn enroll(&self, key: &DeviceKey, code: &str, info: &DeviceInfo) -> Result<Answer, CallError> {
+    /// First start: registers this key as a new, unassigned computer.
+    pub fn register(&self, key: &DeviceKey, info: &DeviceInfo) -> Result<Answer, CallError> {
         let v = self.call(
-            "/v1/device/enroll",
+            "/v1/device/register",
             None,
             key,
             &json!({
-                "code": code,
                 "publicKey": key.public_b64(),
                 "deviceName": info.device_name,
                 "rustdeskId": info.rustdesk_id,
@@ -158,8 +158,10 @@ impl Api {
 
 #[derive(Debug, Clone)]
 pub struct Answer {
-    /// Set on enrolment only.
+    /// Set on registration only.
     pub device_id: Option<String>,
+    /// Assigned to a business by a technician.
+    pub assigned: bool,
     pub active: bool,
     pub business_name: String,
     pub product: String,
@@ -173,10 +175,11 @@ impl Answer {
         let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
         let device_id = s("deviceId");
         if enroll && device_id.is_none() {
-            return Err(CallError::Network("bad enrol answer".into()));
+            return Err(CallError::Network("bad registration answer".into()));
         }
         Ok(Self {
             device_id,
+            assigned: v.get("assigned").and_then(Value::as_bool).unwrap_or(false),
             active: v.get("active").and_then(Value::as_bool).unwrap_or(true),
             business_name: s("businessName").unwrap_or_default(),
             product: s("product").unwrap_or_default(),

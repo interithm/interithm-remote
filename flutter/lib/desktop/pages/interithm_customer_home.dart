@@ -27,8 +27,9 @@ bool get isInterithmCustomer {
 List<Widget> buildInterithmCustomerChildren(BuildContext context) =>
     [const InterithmCustomerPanel()];
 
-/// Shows the setup-code screen until the service's device agent reports the
-/// computer as registered, then the support screen.
+/// The support screen. The computer registers itself on first start; until a
+/// technician assigns it to a business, the screen asks the customer to tell
+/// the support number to the Interithm support agent.
 class InterithmCustomerPanel extends StatefulWidget {
   const InterithmCustomerPanel({super.key});
 
@@ -39,8 +40,6 @@ class InterithmCustomerPanel extends StatefulWidget {
 class _InterithmCustomerPanelState extends State<InterithmCustomerPanel> {
   Map<String, dynamic> _status = {};
   Timer? _timer;
-  final _code = TextEditingController();
-  bool _submitted = false;
 
   @override
   void initState() {
@@ -52,7 +51,6 @@ class _InterithmCustomerPanelState extends State<InterithmCustomerPanel> {
   @override
   void dispose() {
     _timer?.cancel();
-    _code.dispose();
     super.dispose();
   }
 
@@ -63,110 +61,12 @@ class _InterithmCustomerPanelState extends State<InterithmCustomerPanel> {
       if (raw.isNotEmpty) s = jsonDecode(raw) as Map<String, dynamic>;
     } catch (_) {}
     if (!mounted) return;
-    setState(() {
-      _status = s;
-      if (s['busy'] != true) _submitted = false;
-    });
-  }
-
-  bool get _needsSetup =>
-      _status['enabled'] == true && _status['enrolled'] != true;
-
-  Future<void> _submit() async {
-    final code = _code.text.trim();
-    if (code.length < 12) return;
-    setState(() {
-      _submitted = true;
-      _status['error'] = '';
-    });
-    await bind.mainInterithmEnroll(code: code);
-    await _poll();
+    setState(() => _status = s);
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: _needsSetup
-          ? _setupChildren(context)
-          : _supportChildren(context, _status),
-    );
-  }
-
-  List<Widget> _setupChildren(BuildContext context) {
-    final textColor = Theme.of(context).textTheme.titleLarge?.color;
-    final muted = textColor?.withOpacity(0.6);
-    final busy = _submitted || _status['busy'] == true;
-    final error = _errorText(_status['error']?.toString() ?? '');
-    return [
-      _logo(),
-      Text('Set up remote support',
-          style: TextStyle(
-              fontSize: 15, fontWeight: FontWeight.w600, color: textColor)),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
-        child: Text(
-            'Enter the setup code you received from Interithm. '
-            'You only need to do this once on this computer.',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12.5, color: muted)),
-      ),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        child: TextField(
-          controller: _code,
-          enabled: !busy,
-          textAlign: TextAlign.center,
-          textCapitalization: TextCapitalization.characters,
-          maxLength: 14,
-          style: const TextStyle(
-              fontSize: 20, fontWeight: FontWeight.w600, letterSpacing: 2),
-          decoration: const InputDecoration(
-              hintText: 'XXXX-XXXX-XXXX', counterText: ''),
-          onSubmitted: (_) => _submit(),
-        ),
-      ),
-      if (error != null)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
-          child: Text(error,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 12.5, color: Colors.redAccent)),
-        ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
-        child: SizedBox(
-          width: double.infinity,
-          height: 38,
-          child: ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: kInterithmBlue),
-            onPressed: busy ? null : _submit,
-            child: Text(busy ? 'Registering…' : 'Register this computer',
-                style: const TextStyle(color: Colors.white)),
-          ),
-        ),
-      ),
-      ..._contacts(muted),
-    ];
-  }
-}
-
-String? _errorText(String code) {
-  switch (code) {
-    case '':
-      return null;
-    case 'invalid_code':
-      return 'That code is not correct. Please check it and try again.';
-    case 'code_not_usable':
-      return 'This code has expired or was already used. '
-          'Please ask Interithm Support for a new code.';
-    case 'rate_limited':
-      return 'Too many attempts. Please wait 15 minutes and try again.';
-    case 'network':
-      return "Can't reach Interithm Support right now. "
-          'Please check the internet connection and try again.';
-    default:
-      return 'Something went wrong. Please call Interithm Support.';
-  }
+  Widget build(BuildContext context) =>
+      Column(children: _supportChildren(context, _status));
 }
 
 Widget _logo() => Padding(
@@ -177,30 +77,14 @@ Widget _logo() => Padding(
           errorBuilder: (_, __, ___) => loadIcon(40)),
     );
 
-List<Widget> _contacts(Color? muted) {
-  final phone = bind.mainGetBuildinOption(key: 'interithm-support-phone');
-  final email = bind.mainGetBuildinOption(key: 'interithm-support-email');
-  if (phone.isEmpty && email.isEmpty) return [];
-  return [
-    Padding(
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (phone.isNotEmpty) _contact(Icons.phone_outlined, phone, muted),
-          if (email.isNotEmpty) _contact(Icons.mail_outline, email, muted),
-        ],
-      ),
-    ),
-  ];
-}
-
 List<Widget> _supportChildren(
     BuildContext context, Map<String, dynamic> status) {
   final textColor = Theme.of(context).textTheme.titleLarge?.color;
   final muted = textColor?.withOpacity(0.6);
   final businessName = (status['businessName'] ?? '').toString().trim();
-  final turnedOff = status['enrolled'] == true && status['active'] != true;
+  // Until a technician assigns it to a business (or before the first answer).
+  final waiting = status['enabled'] == true && status['assigned'] != true;
+  final turnedOff = !waiting && status['enrolled'] == true && status['active'] != true;
   final phone = bind.mainGetBuildinOption(key: 'interithm-support-phone');
   final email = bind.mainGetBuildinOption(key: 'interithm-support-email');
   final serverId = gFFI.serverModel.serverId;
@@ -210,7 +94,7 @@ List<Widget> _supportChildren(
     Text('Remote Support',
         style: TextStyle(
             fontSize: 15, fontWeight: FontWeight.w600, color: muted)),
-    if (businessName.isNotEmpty)
+    if (businessName.isNotEmpty && !waiting)
       Padding(
         padding: const EdgeInsets.only(top: 6),
         child: Text(businessName,
@@ -231,7 +115,7 @@ List<Widget> _supportChildren(
             style: TextStyle(fontSize: 12.5, color: textColor)),
       ),
 
-    if (status['apiUnreachable'] == true)
+    if (status['enabled'] == true && status['apiUnreachable'] == true)
       Container(
         margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
         padding: const EdgeInsets.all(10),
@@ -255,7 +139,9 @@ List<Widget> _supportChildren(
       padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: kInterithmBlue.withOpacity(0.35)),
+        border: Border.all(
+            color: kInterithmBlue.withOpacity(waiting ? 0.8 : 0.35),
+            width: waiting ? 1.5 : 1),
         color: kInterithmBlue.withOpacity(0.06),
       ),
       child: Row(
@@ -264,7 +150,7 @@ List<Widget> _supportChildren(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Your support ID',
+                Text('Your support number',
                     style: TextStyle(fontSize: 12, color: muted)),
                 const SizedBox(height: 4),
                 ValueListenableBuilder<TextEditingValue>(
@@ -275,11 +161,21 @@ List<Widget> _supportChildren(
                           fontWeight: FontWeight.w600,
                           letterSpacing: 1)),
                 ),
+                if (waiting)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                        'Tell this number to your Interithm support agent.',
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: textColor)),
+                  ),
               ],
             ),
           ),
           Tooltip(
-            message: 'Copy ID',
+            message: 'Copy number',
             child: IconButton(
               icon: const Icon(Icons.copy_rounded, color: kInterithmBlue),
               onPressed: () {
@@ -304,7 +200,7 @@ List<Widget> _supportChildren(
                   fontSize: 13, fontWeight: FontWeight.w600, color: textColor)),
           const SizedBox(height: 6),
           _step('1', 'Call Interithm Support.', muted),
-          _step('2', 'Tell us your support ID shown above.', muted),
+          _step('2', 'Tell us your support number shown above.', muted),
           _step('3', 'Click Accept when asked, so we can help you.', muted),
           const SizedBox(height: 6),
           Text(

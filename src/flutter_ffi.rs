@@ -2685,12 +2685,6 @@ pub fn main_interithm_end_session() {
     hbb_common::allow_err!(crate::ipc::set_config("interithm-end", "Y".to_owned()));
 }
 
-/// Hands a setup code to the service's device agent.
-pub fn main_interithm_enroll(code: String) {
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    hbb_common::allow_err!(crate::ipc::set_config("interithm-enroll", code));
-}
-
 pub fn main_check_hwcodec() {
     check_hwcodec()
 }

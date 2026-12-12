@@ -1866,10 +1866,6 @@ class RustdeskImpl {
     return Future.value();
   }
 
-  Future<void> mainInterithmEnroll({required String code, dynamic hint}) {
-    return Future.value();
-  }
-
   String installInstallOptions({dynamic hint}) {
     throw UnimplementedError("installInstallOptions");
   }
