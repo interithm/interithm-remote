@@ -295,7 +295,7 @@ fn run(mut saved: Option<(Stored, DeviceKey)>) {
             saved = register(&api);
             let wait = if saved.is_some() {
                 backoff = 0;
-                jitter(interval)
+                SESSION_HEARTBEAT_SEC
             } else {
                 backoff = (backoff.max(15) * 2).min(MAX_BACKOFF_SEC);
                 backoff
@@ -329,7 +329,9 @@ fn run(mut saved: Option<(Stored, DeviceKey)>) {
                         }
                         interval = a.heartbeat_interval_sec;
                         backoff = 0;
-                        if super::grants::current().is_some() {
+                        if super::grants::current().is_some() || !a.assigned {
+                            // Open session: End reaches us fast. Unassigned: the
+                            // technician is assigning it right now, on the phone.
                             SESSION_HEARTBEAT_SEC
                         } else {
                             jitter(interval)
