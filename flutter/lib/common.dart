@@ -2539,6 +2539,11 @@ List<String>? urlLinkToCmdArgs(Uri uri) {
     if (interithmTicket != null && interithmTicket.isNotEmpty) {
       bind.mainSetLocalOption(
           key: 'interithm-ticket', value: '${id.split('?').first}|$interithmTicket');
+      // Display label from the portal (business · computer), shown as the tab title.
+      final label = (param["n"] ?? '').trim();
+      if (label.isNotEmpty && label.length <= 120) {
+        bind.mainSetPeerAlias(id: id.split('?').first, alias: label);
+      }
     }
     String? password = param["password"];
     if (password != null) args.addAll(['--password', password]);
