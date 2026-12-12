@@ -20,6 +20,7 @@ pub mod badge;
 pub mod grants;
 pub mod protocol;
 pub mod tech;
+pub mod tech_api;
 pub mod ticket;
 mod secret_store;
 
@@ -123,6 +124,12 @@ pub fn apply() {
             .write()
             .unwrap()
             .insert(OPTION_EDITION.to_owned(), "technician".to_owned());
+        // Technician edition only connects out: no ID/password boards, no incoming
+        // connections, no Windows service.
+        config::HARD_SETTINGS
+            .write()
+            .unwrap()
+            .insert("conn-type".to_owned(), "outgoing".to_owned());
     }
     if let (Some(id), Some(key)) = (non_empty(ID_SERVER), non_empty(SERVER_KEY)) {
         let relay = non_empty(RELAY_SERVER).unwrap_or(id);

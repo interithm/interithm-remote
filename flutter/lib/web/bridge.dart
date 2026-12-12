@@ -1862,6 +1862,27 @@ class RustdeskImpl {
     return Future.value('');
   }
 
+  String mainInterithmTechStatus({dynamic hint}) {
+    return '{}';
+  }
+
+  Future<String> mainInterithmTechLogin(
+      {required String email, required String password, dynamic hint}) {
+    return Future.value('{"status":0}');
+  }
+
+  Future<String> mainInterithmTechLogout({dynamic hint}) {
+    return Future.value('{"status":0}');
+  }
+
+  Future<String> mainInterithmTechCall(
+      {required String method,
+      required String path,
+      required String body,
+      dynamic hint}) {
+    return Future.value('{"status":0}');
+  }
+
   Future<void> mainInterithmEndSession({dynamic hint}) {
     return Future.value();
   }

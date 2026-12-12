@@ -224,7 +224,7 @@ fn device_info() -> DeviceInfo {
     }
 }
 
-fn http_client(url: &str) -> ResultType<reqwest::blocking::Client> {
+pub(crate) fn http_client(url: &str) -> ResultType<reqwest::blocking::Client> {
     if url.starts_with("https://") {
         return crate::hbbs_http::create_http_client_with_url_strict(url);
     }

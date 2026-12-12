@@ -2679,6 +2679,25 @@ pub fn main_interithm_status() -> String {
     String::new()
 }
 
+/// Technician app sign-in state (JSON), local only.
+pub fn main_interithm_tech_status() -> SyncReturn<String> {
+    SyncReturn(crate::interithm::tech_api::status())
+}
+
+/// Technician app sign-in, password step. Answer: {"status","body"}.
+pub fn main_interithm_tech_login(email: String, password: String) -> String {
+    crate::interithm::tech_api::login(&email, &password)
+}
+
+pub fn main_interithm_tech_logout() -> String {
+    crate::interithm::tech_api::logout()
+}
+
+/// Authorized call to the Interithm Support API (path under /v1/).
+pub fn main_interithm_tech_call(method: String, path: String, body: String) -> String {
+    crate::interithm::tech_api::call(&method, &path, &body)
+}
+
 /// End Support: drops the session grant and disconnects the technician.
 pub fn main_interithm_end_session() {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
